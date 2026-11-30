@@ -9,7 +9,7 @@ from pathlib import Path
 
 from qlever.containerize import Containerize
 from qlever.log import log
-from qlever.util import positive_int
+from qlever.util import parse_timeout, positive_int
 
 
 def bool_type(val: str) -> bool:
@@ -64,18 +64,16 @@ class Qleverfile:
         "permutation-writer-num-blocks-in-flight",
         "prefiltered-optional-join",
         "query-planning-budget",
-        "rebuild-index-scan-num-threads",
+        "rebuild-index-max-num-threads",
         "rebuild-max-concurrent-permutation-pairs",
-        "rebuild-permutation-writer-num-threads",
         "request-body-limit",
         "service-allowed-iri-prefixes",
         "service-max-redirects",
         "service-max-value-rows",
         "small-index-scan-size-estimate-divisor",
-        "sort-estimate-cancellation-factor",
         "sort-in-memory-threshold",
         "sort-num-tasks-in-flight",
-        "sparql-results-json-with-time",
+        "sparql-results-json-with-meta",
         "spatial-join-max-num-threads",
         "spatial-join-prefilter-max-size",
         "spatial-join-tmp-dir",
@@ -312,6 +310,14 @@ class Qleverfile:
             help="Whether to add `ql:has-word` triples for text literals "
             "(which can then be used for custom text search queries)",
         )
+        index_args["has_word_normalization"] = arg(
+            "--has-word-normalization",
+            choices=["lowercase", "lowercase-no-accents"],
+            default=None,
+            help="How to normalize the words of the `ql:has-word` triples "
+            "(default: `lowercase`; `lowercase-no-accents` also removes "
+            "accents, meant for Latin, Greek, or Cyrillic scripts)",
+        )
         index_args["text_index"] = arg(
             "--text-index",
             choices=[
@@ -414,11 +420,11 @@ class Qleverfile:
         )
         server_args["timeout"] = arg(
             "--timeout",
-            type=str,
+            type=parse_timeout,
             default="30s",
-            help="The maximal time in seconds a query is allowed to run"
-            " (can be increased per query with the URL parameters "
-            "`timeout` and `access_token`)",
+            help="The maximal time a query is allowed to run, for example "
+            "`30s` or `5min` (can be increased per query with the URL "
+            "parameters `timeout` and `access_token`)",
         )
         server_args["num_threads"] = arg(
             "--num-threads",
@@ -770,14 +776,15 @@ class Qleverfile:
 
     @staticmethod
     def filter(
-        qleverfile_path: Path, options_included: dict[str, list[str]]
+        qleverfile_path: Path, options_included: dict[str, list[str] | None]
     ) -> RawConfigParser:
         """
         Given a filter criteria (key: section_header, value: list[options]),
         return a RawConfigParser object to create a new filtered Qleverfile
-        with only the specified sections and options (selects all options if
-        list[options] is empty). Mainly to be used by `qeval` for the
-        `setup-config` command of non-qlever engines.
+        with only the specified sections and options (a value of `None` keeps
+        every option of the section, an empty list keeps the section without
+        options). Mainly to be used by `qeval` for the `setup-config` command
+        of non-qlever engines.
         """
         # Read the Qleverfile.
         config = RawConfigParser()
@@ -791,8 +798,8 @@ class Qleverfile:
             if config.has_section(section):
                 filtered_config.add_section(section)
 
-                # If the list is empty, copy all fields
-                if not desired_fields:
+                # Without a list of fields, copy all of them.
+                if desired_fields is None:
                     for field, value in config.items(section):
                         filtered_config.set(section, field, value)
                 else:
