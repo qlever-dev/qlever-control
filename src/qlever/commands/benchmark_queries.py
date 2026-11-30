@@ -106,25 +106,72 @@ def filter_queries(
         return []
 
 
+def queries_from_tsv(tsv_queries_str: str) -> list[tuple[str, str, str]]:
+    """
+    Parse the given TSV (one line for each query, with the name and the SPARQL
+    query separated by a tab) and return a list of queries i.e.
+    tuple(query_name, "", full_sparql_query)
+    Note: query_description is returned as empty to match the return
+    structure of parse_queries_yml.
+    """
+    return [
+        (query_name, "", sparql_query)
+        for line in tsv_queries_str.strip().splitlines()
+        for query_name, sparql_query in [line.split("\t", 1)]
+    ]
+
+
 def parse_queries_tsv(queries_cmd: str) -> list[tuple[str, str, str]]:
     """
     Execute the given bash command to fetch tsv queries and return a
-    list of queries i.e. tuple(query_name, "", full_sparql_query)
-    Note: query_description is returned as empty to match the return
-    structure of parse_queries_yml.
+    list of queries, see `queries_from_tsv`.
     """
     try:
         tsv_queries_str = run_command(queries_cmd, return_output=True)
         if len(tsv_queries_str) == 0:
             log.error("No queries found in the TSV queries file")
             return []
-        return [
-            (query_name, "", sparql_query)
-            for line in tsv_queries_str.strip().splitlines()
-            for query_name, sparql_query in [line.split("\t", 1)]
-        ]
+        return queries_from_tsv(tsv_queries_str)
     except Exception as exc:
         log.error(f"Failed to read the TSV queries file: {exc}")
+        return []
+
+
+def parse_example_queries(queries_cmd: str) -> list[tuple[str, str, str]]:
+    """
+    Execute the given bash command to fetch the example queries of a UI and
+    return a list of queries i.e. tuple(query_name, "", full_sparql_query).
+    The format is detected from the output: a JSON array of objects with the
+    keys `name` and `query` (as provided by the QLever UI), or TSV (as provided
+    by the old QLever UI).
+
+    NOTE: The comment lines of a query from the JSON are dropped, because
+    queries are sent on a single line later, where a comment would hide the
+    rest of the query.
+    """
+    try:
+        output = run_command(queries_cmd, return_output=True)
+        if len(output.strip()) == 0:
+            log.error("No example queries found")
+            return []
+        try:
+            examples = json.loads(output)
+        except json.JSONDecodeError:
+            return queries_from_tsv(output)
+        return [
+            (
+                example["name"],
+                "",
+                "\n".join(
+                    line
+                    for line in example["query"].splitlines()
+                    if not line.lstrip().startswith("#")
+                ),
+            )
+            for example in examples
+        ]
+    except Exception as exc:
+        log.error(f"Failed to read the example queries: {exc}")
         return []
 
 
@@ -596,6 +643,19 @@ class BenchmarkQueriesCommand(QleverCommand):
             ),
         )
         subparser.add_argument(
+            "--example-queries-url",
+            type=str,
+            default="https://ui.qlever.dev/ui-api/endpoints/{ui_config}/examples/",
+            help=(
+                "URL from which to get the example queries, where "
+                "`{ui_config}` is replaced by the value of --ui-config; the "
+                "response can be JSON (as provided by the QLever UI) or TSV "
+                "(as provided by the old QLever UI at "
+                "https://qlever.dev/api/examples/{ui_config}) "
+                "(default: %(default)s)"
+            ),
+        )
+        subparser.add_argument(
             "--download-or-count",
             choices=["download", "count"],
             default="download",
@@ -852,9 +912,10 @@ class BenchmarkQueriesCommand(QleverCommand):
                 args.clear_cache = "no"
 
         # Show what the command will do.
-        example_queries_cmd = (
-            f"curl -sv https://qlever.dev/api/examples/{args.ui_config}"
+        example_queries_url = args.example_queries_url.replace(
+            "{ui_config}", str(args.ui_config)
         )
+        example_queries_cmd = f"curl -s {shlex.quote(example_queries_url)}"
         sparql_endpoint = (
             args.sparql_endpoint
             or f"{args.host_name}:{args.port}{args.endpoint_path}"
@@ -881,7 +942,7 @@ class BenchmarkQueriesCommand(QleverCommand):
         elif args.queries_tsv:
             queries = parse_queries_tsv(f"cat {args.queries_tsv}")
         else:
-            queries = parse_queries_tsv(example_queries_cmd)
+            queries = parse_example_queries(example_queries_cmd)
 
         filtered_queries = filter_queries(
             queries, args.query_ids, args.query_regex
