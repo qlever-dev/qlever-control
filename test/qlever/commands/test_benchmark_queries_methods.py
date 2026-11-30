@@ -5,6 +5,7 @@ from qlever.commands.benchmark_queries import (
     get_query_results,
     get_result_size,
     get_single_int_result,
+    parse_example_queries,
     parse_queries_tsv,
     parse_queries_yml,
     resolve_benchmark_metadata,
@@ -451,6 +452,39 @@ def test_parse_queries_tsv_command_failure(mock_command):
     run_cmd_mock = mock_command(MODULE, "run_command")
     run_cmd_mock.side_effect = Exception("command failed")
     assert parse_queries_tsv("cat queries.tsv") == []
+
+
+def test_parse_example_queries_json(mock_command):
+    run_cmd_mock = mock_command(MODULE, "run_command")
+    run_cmd_mock.return_value = (
+        '[{"name": "q1", "query": "#+ result-plot:\\n'
+        'SELECT ?x WHERE {\\n  # A comment\\n  ?x ?y <http://x.org/a#b>\\n}"},'
+        ' {"name": "q2", "query": "ASK { ?x ?y ?z }", "section": "s"}]'
+    )
+    result = parse_example_queries("curl -s https://example.org")
+    assert result == [
+        ("q1", "", "SELECT ?x WHERE {\n  ?x ?y <http://x.org/a#b>\n}"),
+        ("q2", "", "ASK { ?x ?y ?z }"),
+    ]
+
+
+def test_parse_example_queries_tsv(mock_command):
+    run_cmd_mock = mock_command(MODULE, "run_command")
+    run_cmd_mock.return_value = (
+        "q1\tSELECT ?x WHERE { ?x ?y ?z }\nq2\tASK { ?x ?y ?z }\n"
+    )
+    result = parse_example_queries("curl -s https://example.org")
+    assert result == [
+        ("q1", "", "SELECT ?x WHERE { ?x ?y ?z }"),
+        ("q2", "", "ASK { ?x ?y ?z }"),
+    ]
+
+
+@pytest.mark.parametrize("output", ["", '{"detail": "Not found."}'])
+def test_parse_example_queries_no_queries(mock_command, output):
+    run_cmd_mock = mock_command(MODULE, "run_command")
+    run_cmd_mock.return_value = output
+    assert parse_example_queries("curl -s https://example.org") == []
 
 
 @pytest.mark.parametrize(
