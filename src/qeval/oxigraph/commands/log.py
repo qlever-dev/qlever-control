@@ -31,8 +31,9 @@ class LogCommand(QleverLogCommand):
         # `docker/podman logs` instead of `tail`.
         log_cmd = f"{args.system} logs "
 
+        # NOTE: `--tail` and not `-n`, which is `--names` for `podman logs`.
         if not args.from_beginning:
-            log_cmd += f"-n {args.tail_num_lines} "
+            log_cmd += f"--tail {args.tail_num_lines} "
         if not args.no_follow:
             log_cmd += "-f "
 
