@@ -54,4 +54,5 @@ class LogCommand(QleverLogCommand):
             run_command(log_cmd, show_output=True, show_stderr=True)
         except Exception as e:
             log.error(f"Cannot display container logs - {e}")
+            return False
         return True

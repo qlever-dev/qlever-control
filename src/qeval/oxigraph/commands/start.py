@@ -207,9 +207,9 @@ class StartCommand(QleverCommand):
             return False
 
         log.info(
-            f"Oxigraph server webapp for {args.name} will be available at "
-            f"http://{args.host_name}:{args.port} and the sparql endpoint for "
-            f"queries is {endpoint_url} when the server is ready"
+            f"Oxigraph server webapp for {args.name} is available at "
+            f"http://{args.host_name}:{args.port} and the SPARQL endpoint for "
+            f"queries is {endpoint_url}"
         )
 
         # Stop following the log.

@@ -140,7 +140,8 @@ class IndexCommand(QleverCommand):
         if not input_files_exist(args.input_files, args.main_command_name):
             return False
 
-        # When running natively, check if the binary exists and works.
+        # In a container, check that no index build is running already.
+        # Natively, check that the binary exists and works.
         if args.system in Containerize.supported_systems():
             if Containerize().is_running(args.system, args.index_container):
                 log.info(
@@ -192,10 +193,7 @@ class IndexCommand(QleverCommand):
                     optimize_s = time.time() - optimize_start
                 except Exception as e:
                     log.error(f"Optimizing the database storage failed: {e}")
-                    log.info(
-                        f"Please run manually: "
-                        f"{args.index_binary} optimize -l {args.name}_index/"
-                    )
+                    log.info(f"Please run manually: {optimize_cmd}")
 
         total_s = load_s
         with open(log_file_name, "a") as f:
