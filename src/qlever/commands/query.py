@@ -26,6 +26,7 @@ class QueryCommand(QleverCommand):
                 "WHERE { GRAPH ?g { ?s ?p ?o } } "
                 "GROUP BY ?g ORDER BY DESC(?count)"
             ),
+            "num-triples": "SELECT (COUNT(*) AS ?count) WHERE { ?s ?p ?o }",
             "ten-random-triples": (
                 "SELECT * WHERE { ?s ?p ?o } ORDER BY RAND() LIMIT 10"
             ),
