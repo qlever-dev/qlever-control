@@ -655,8 +655,8 @@ class Qleverfile:
             help="The name of the backend configuration for the QLever UI"
             " (this determines AC queries and example queries)",
         )
-        ui_args["benchmark_queries_url"] = arg(
-            "--benchmark-queries-url",
+        ui_args["queries_url"] = arg(
+            "--queries-url",
             type=str,
             default=None,
             help=(

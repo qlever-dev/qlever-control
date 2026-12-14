@@ -589,7 +589,7 @@ class BenchmarkQueriesCommand(QleverCommand):
         return {
             "server": ["host_name", "port", "timeout"],
             "runtime": ["system"],
-            "ui": ["ui_config", "benchmark_queries_url"],
+            "ui": ["ui_config", "queries_url"],
         }
 
     def additional_arguments(self, subparser) -> None:
@@ -651,7 +651,7 @@ class BenchmarkQueriesCommand(QleverCommand):
             default=False,
             help=(
                 "No longer needed: without --queries-tsv and --queries-yml, "
-                "the queries come from --benchmark-queries-url"
+                "the queries come from --queries-url"
             ),
         )
         subparser.add_argument(
@@ -902,11 +902,11 @@ class BenchmarkQueriesCommand(QleverCommand):
                 args.clear_cache = "no"
 
         # Show what the command will do.
-        benchmark_queries_url = (
-            args.benchmark_queries_url
+        queries_url = (
+            args.queries_url
             or f"https://qlever.dev/api/examples/{args.ui_config}"
         )
-        example_queries_cmd = f"curl -sf {shlex.quote(benchmark_queries_url)}"
+        example_queries_cmd = f"curl -sf {shlex.quote(queries_url)}"
         sparql_endpoint = (
             args.sparql_endpoint
             or f"{args.host_name}:{args.port}{args.endpoint_path}"
