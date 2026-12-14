@@ -655,17 +655,19 @@ class Qleverfile:
             help="The name of the backend configuration for the QLever UI"
             " (this determines AC queries and example queries)",
         )
-        ui_args["example_queries_url"] = arg(
-            "--example-queries-url",
+        ui_args["benchmark_queries_url"] = arg(
+            "--benchmark-queries-url",
             type=str,
             default=None,
             help=(
-                "The URL of the example queries for "
-                f"`{main_command_name} benchmark-queries --example-queries`; "
-                "the response can be TSV (as provided by the old QLever UI) "
-                "or JSON (as provided by the new QLever UI, for example "
+                f"The URL of the queries for `{main_command_name} "
+                "benchmark-queries` when neither --queries-tsv nor "
+                "--queries-yml is given; the response can be TSV (as provided "
+                "by the old QLever UI) or JSON (as provided by the new QLever "
+                "UI, for example "
                 "https://ui.qlever.dev/ui-api/endpoints/wikidata/examples/) "
-                "(default: https://qlever.dev/api/examples/<ui-config>)"
+                "(default: the example queries of the old QLever UI, "
+                "https://qlever.dev/api/examples/<ui-config>)"
             ),
         )
         ui_args["ui_system"] = arg(

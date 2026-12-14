@@ -152,7 +152,7 @@ def parse_example_queries(queries_cmd: str) -> list[tuple[str, str, str]]:
     try:
         output = run_command(queries_cmd, return_output=True)
         if len(output.strip()) == 0:
-            log.error("No example queries found")
+            log.error(f"Empty response from `{queries_cmd}`")
             return []
         try:
             examples = json.loads(output)
@@ -589,7 +589,7 @@ class BenchmarkQueriesCommand(QleverCommand):
         return {
             "server": ["host_name", "port", "timeout"],
             "runtime": ["system"],
-            "ui": ["ui_config", "example_queries_url"],
+            "ui": ["ui_config", "benchmark_queries_url"],
         }
 
     def additional_arguments(self, subparser) -> None:
@@ -650,8 +650,8 @@ class BenchmarkQueriesCommand(QleverCommand):
             action="store_true",
             default=False,
             help=(
-                "Run the example queries for the given --ui-config "
-                "instead of the benchmark queries from a TSV or YML file"
+                "No longer needed: without --queries-tsv and --queries-yml, "
+                "the queries come from --benchmark-queries-url"
             ),
         )
         subparser.add_argument(
@@ -866,15 +866,6 @@ class BenchmarkQueriesCommand(QleverCommand):
                 return False
 
         # Ensure unique source for benchmark queries
-        if not any((args.queries_tsv, args.queries_yml, args.example_queries)):
-            log.error(
-                "No benchmark or example queries to read! Either pass benchmark "
-                "queries using --queries-tsv or --queries-yml, or pass the "
-                "argument --example-queries to run example queries for the "
-                f"given ui_config {args.ui_config}"
-            )
-            return False
-
         if all((args.queries_tsv, args.queries_yml)):
             log.error("Cannot have both --queries-tsv and --queries-yml")
             return False
@@ -911,11 +902,11 @@ class BenchmarkQueriesCommand(QleverCommand):
                 args.clear_cache = "no"
 
         # Show what the command will do.
-        example_queries_url = (
-            args.example_queries_url
+        benchmark_queries_url = (
+            args.benchmark_queries_url
             or f"https://qlever.dev/api/examples/{args.ui_config}"
         )
-        example_queries_cmd = f"curl -sf {shlex.quote(example_queries_url)}"
+        example_queries_cmd = f"curl -sf {shlex.quote(benchmark_queries_url)}"
         sparql_endpoint = (
             args.sparql_endpoint
             or f"{args.host_name}:{args.port}{args.endpoint_path}"
