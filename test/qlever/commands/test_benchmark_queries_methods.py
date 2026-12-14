@@ -480,7 +480,9 @@ def test_parse_example_queries_tsv(mock_command):
     ]
 
 
-@pytest.mark.parametrize("output", ["", '{"detail": "Not found."}'])
+@pytest.mark.parametrize(
+    "output", ["", "[]", '{"detail": "Not found."}', "None", "<html></html>"]
+)
 def test_parse_example_queries_no_queries(mock_command, output):
     run_cmd_mock = mock_command(MODULE, "run_command")
     run_cmd_mock.return_value = output

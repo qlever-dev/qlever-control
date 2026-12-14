@@ -157,7 +157,19 @@ def parse_example_queries(queries_cmd: str) -> list[tuple[str, str, str]]:
         try:
             examples = json.loads(output)
         except json.JSONDecodeError:
+            if not all("\t" in line for line in output.strip().splitlines()):
+                log.error(
+                    f"The example queries are neither JSON nor TSV: "
+                    f"{output.strip()[:200]}"
+                )
+                return []
             return queries_from_tsv(output)
+        if not isinstance(examples, list) or len(examples) == 0:
+            log.error(
+                f"No example queries in the JSON response: "
+                f"{output.strip()[:200]}"
+            )
+            return []
         return [
             (
                 example["name"],
@@ -915,7 +927,7 @@ class BenchmarkQueriesCommand(QleverCommand):
         example_queries_url = args.example_queries_url.replace(
             "{ui_config}", str(args.ui_config)
         )
-        example_queries_cmd = f"curl -s {shlex.quote(example_queries_url)}"
+        example_queries_cmd = f"curl -sf {shlex.quote(example_queries_url)}"
         sparql_endpoint = (
             args.sparql_endpoint
             or f"{args.host_name}:{args.port}{args.endpoint_path}"
