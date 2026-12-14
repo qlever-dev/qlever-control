@@ -589,7 +589,7 @@ class BenchmarkQueriesCommand(QleverCommand):
         return {
             "server": ["host_name", "port", "timeout"],
             "runtime": ["system"],
-            "ui": ["ui_config"],
+            "ui": ["ui_config", "example_queries_url"],
         }
 
     def additional_arguments(self, subparser) -> None:
@@ -652,19 +652,6 @@ class BenchmarkQueriesCommand(QleverCommand):
             help=(
                 "Run the example queries for the given --ui-config "
                 "instead of the benchmark queries from a TSV or YML file"
-            ),
-        )
-        subparser.add_argument(
-            "--example-queries-url",
-            type=str,
-            default="https://ui.qlever.dev/ui-api/endpoints/{ui_config}/examples/",
-            help=(
-                "URL from which to get the example queries, where "
-                "`{ui_config}` is replaced by the value of --ui-config; the "
-                "response can be JSON (as provided by the QLever UI) or TSV "
-                "(as provided by the old QLever UI at "
-                "https://qlever.dev/api/examples/{ui_config}) "
-                "(default: %(default)s)"
             ),
         )
         subparser.add_argument(
@@ -924,8 +911,9 @@ class BenchmarkQueriesCommand(QleverCommand):
                 args.clear_cache = "no"
 
         # Show what the command will do.
-        example_queries_url = args.example_queries_url.replace(
-            "{ui_config}", str(args.ui_config)
+        example_queries_url = (
+            args.example_queries_url
+            or f"https://qlever.dev/api/examples/{args.ui_config}"
         )
         example_queries_cmd = f"curl -sf {shlex.quote(example_queries_url)}"
         sparql_endpoint = (
