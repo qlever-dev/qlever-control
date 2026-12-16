@@ -783,7 +783,7 @@ class Qleverfile:
         return a RawConfigParser object to create a new filtered Qleverfile
         with only the specified sections and options (a value of `None` keeps
         every option of the section, an empty list keeps the section without
-        options). Mainly to be used by `qeval` for the `setup-config` command
+        options). Mainly to be used by `qctl` for the `setup-config` command
         of non-qlever engines.
         """
         # Read the Qleverfile.
