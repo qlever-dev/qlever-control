@@ -16,41 +16,17 @@ import rdflib
 import yaml
 from termcolor import colored
 
-from qlever import command_objects, engine_name, script_name
 from qlever.command import QleverCommand
 from qlever.commands.clear_cache import ClearCacheCommand
-from qlever.commands.ui import dict_to_yaml
-from qlever.containerize import Containerize
+from qlever.commands.index_stats import IndexStatsCommand
 from qlever.log import log, mute_log
-from qlever.util import run_command, run_curl_command
-
-
-def pretty_printed_query(
-    query: str, show_prefixes: bool, system: str = "docker"
-) -> str:
-    """
-    Pretty-print a SPARQL query using the sparql-formatter Docker image.
-    Optionally strips PREFIX declarations from the output.
-    Argument `system` can either be docker or podman.
-    """
-    if system not in Containerize.supported_systems():
-        system = "docker"
-    remove_prefixes_cmd = " | sed '/^PREFIX /Id'" if not show_prefixes else ""
-    pretty_print_query_cmd = (
-        f"echo {shlex.quote(query)}"
-        f" | {system} run -i --rm docker.io/sparqling/sparql-formatter"
-        f"{remove_prefixes_cmd} | grep -v '^$'"
-    )
-    try:
-        query_pretty_printed = run_command(
-            pretty_print_query_cmd, return_output=True
-        )
-        return query_pretty_printed.rstrip()
-    except Exception as e:
-        log.debug(
-            f"Failed to pretty-print query, returning original query: {e}"
-        )
-        return query.rstrip()
+from qlever.util import (
+    dict_to_yaml,
+    pretty_printed_query,
+    run_command,
+    run_curl_command,
+    timeout_seconds,
+)
 
 
 def sparql_query_type(query: str) -> str:
@@ -265,18 +241,26 @@ def get_result_size(
                 return_output=True,
             )
         elif accept_header == "application/qlever-results+json":
+            # The result of an ASK query has a `resultsize` of 0, but its
+            # boolean in `res`.
+            result_size_field = (
+                ".res | length" if query_type == "ASK" else ".resultsize"
+            )
             try:
                 result_size = run_command(
-                    f'jq -r ".resultsize" {result_file}',
+                    f"jq -r '{result_size_field}' {result_file}",
                     return_output=True,
                 )
             except Exception as e:
                 error_msg = get_json_error_msg(e)
         else:
+            # The result of an ASK query is a single boolean.
             try:
                 result_size = int(
                     run_command(
-                        f'jq -r ".results.bindings | length" {result_file}',
+                        "jq -r 'if .boolean != null then 1"
+                        " else .results.bindings | length end'"
+                        f" {result_file}",
                         return_output=True,
                     ).rstrip()
                 )
@@ -304,7 +288,7 @@ def get_single_int_result(result_file: str) -> int | None:
     return single_int_result
 
 
-def restart_server(start_only: bool = False) -> bool:
+def restart_server(main_command_name: str, start_only: bool = False) -> bool:
     """
     Restart the SPARQL server after the server hangs i.e. doesn't return
     results after timeout + 30s
@@ -313,23 +297,23 @@ def restart_server(start_only: bool = False) -> bool:
     Only useful when Qleverfile in CWD and configured properly i.e. no command
     line args needed to call stop and start commands
     """
-    stop_cmd = f"{script_name} stop"
-    start_cmd = f"{script_name} start"
+    stop_cmd = f"{main_command_name} stop"
+    start_cmd = f"{main_command_name} start"
     if not start_only:
         try:
             run_command(stop_cmd)
             time.sleep(2)
         except Exception as e:
-            log.warning(f"{script_name} process could not be stopped!: {e}")
+            log.warning(f"`{stop_cmd}` failed, server not stopped: {e}")
     try:
         run_command(start_cmd)
         time.sleep(5)
-        log.info(f"Successfully restarted {engine_name} server after hang!")
+        log.info("Successfully restarted the server after hang!")
         return True
     except Exception as e:
         log.warning(
-            f"{script_name} server could not be restarted. This might affect "
-            f"the benchmark process!: {e}"
+            f"`{start_cmd}` failed, server not restarted. This might "
+            f"affect the benchmark process: {e}"
         )
         return False
 
@@ -340,6 +324,7 @@ def resolve_benchmark_metadata(
     yml_name: str | None,
     yml_description: str | None,
     dataset: str | None,
+    main_command_name: str,
 ) -> tuple[str | None, str | None]:
     """
     Resolve benchmark name and description using priority:
@@ -349,7 +334,8 @@ def resolve_benchmark_metadata(
     """
     dataset_name = dataset.capitalize() if dataset else None
     default_description = (
-        f"{dataset_name} benchmark ran using {script_name} benchmark-queries"
+        f"{dataset_name} benchmark ran using "
+        f"{main_command_name} benchmark-queries"
         if dataset_name
         else None
     )
@@ -360,11 +346,13 @@ def resolve_benchmark_metadata(
     return benchmark_name, benchmark_description
 
 
-def compute_index_stats() -> tuple[float | None, float | None]:
+def compute_index_stats(
+    index_stats: IndexStatsCommand,
+) -> tuple[float | None, float | None]:
     """
-    Compute the index size (Bytes) and time (seconds) if available
+    Compute the index size (Bytes) and time (seconds) if available, using
+    `index_stats` to parse the index log.
     """
-    index_stats = command_objects["index-stats"]
     index_time = index_size = None
     index_log_file = next(Path.cwd().glob("*.index-log.txt"), None)
 
@@ -413,13 +401,19 @@ def get_query_results(
     elif accept_header == "application/sparql-results+json":
         get_result_cmd = (
             f"jq '{{headers: .head.vars, "
-            f"bindings: .results.bindings[0:{result_size}]}}' "
+            f"bindings: .results.bindings[0:{result_size}], "
+            f"boolean: .boolean}}' "
             f"{result_file}"
         )
         results_str = run_command(get_result_cmd, return_output=True)
         results_json = json.loads(results_str)
+
+        # The result of an ASK query has no bindings, but a single boolean.
+        if results_json["boolean"] is not None:
+            return ["boolean"], [[str(results_json["boolean"]).lower()]]
+
         results = []
-        bindings = results_json.get("bindings", [])
+        bindings = results_json.get("bindings") or []
         for binding in bindings:
             result = []
             if not binding or not isinstance(binding, dict):
@@ -476,9 +470,7 @@ def get_result_yml_query_record(
         headers = []
     if result_size is not None and isinstance(result, str):
         record["result_size"] = result_size
-        result_size = (
-            max_result_size if result_size > max_result_size else result_size
-        )
+        result_size = min(result_size, max_result_size)
         headers, results = get_query_results(
             result, result_size, accept_header
         )
@@ -741,9 +733,26 @@ class BenchmarkQueriesCommand(QleverCommand):
                 "the current engine, and resume execution with the next query. "
                 "NOTE: This only works if all the server parameters for start and "
                 "stop are configured in the Qleverfile and no arguments are needed "
-                f"for the {script_name} start and {script_name} stop commands."
+                "for the start and stop commands."
             ),
         )
+
+    def index_stats_command(self) -> IndexStatsCommand:
+        """The command that reads the index time and size of the engine."""
+        return IndexStatsCommand()
+
+    def can_clear_cache(self, args, engine: str | None) -> bool:
+        """
+        Whether the cache can be cleared before each query. Only QLever can
+        do that, so guess from the endpoint and the result file name.
+        """
+        is_qlever = (
+            not args.sparql_endpoint
+            or args.sparql_endpoint.startswith("https://qlever")
+        )
+        if engine is not None:
+            is_qlever = is_qlever or "qlever" in engine.lower()
+        return is_qlever
 
     def execute(self, args) -> bool:
         # We can't have both `--remove-offset-and-limit` and `--limit`.
@@ -829,14 +838,8 @@ class BenchmarkQueriesCommand(QleverCommand):
             return False
 
         # Clear cache only works for QLever.
-        is_qlever = (
-            not args.sparql_endpoint
-            or args.sparql_endpoint.startswith("https://qlever")
-        )
-        if engine is not None:
-            is_qlever = is_qlever or "qlever" in engine.lower()
         if args.clear_cache == "yes":
-            if is_qlever:
+            if self.can_clear_cache(args, engine):
                 log.warning(
                     "Clearing the cache before each query"
                     " (only works for QLever)"
@@ -853,7 +856,8 @@ class BenchmarkQueriesCommand(QleverCommand):
             f"curl -sv https://qlever.dev/api/examples/{args.ui_config}"
         )
         sparql_endpoint = (
-            args.sparql_endpoint or f"{args.host_name}:{args.port}"
+            args.sparql_endpoint
+            or f"{args.host_name}:{args.port}{args.endpoint_path}"
         )
 
         self.show(
@@ -893,10 +897,7 @@ class BenchmarkQueriesCommand(QleverCommand):
         width_query_name_half = args.width_query_name // 2
         width_query_name = 2 * width_query_name_half + 1
 
-        try:
-            timeout = int(args.timeout[:-1])
-        except ValueError:
-            timeout = None
+        timeout = timeout_seconds(args.timeout)
 
         benchmark_name, benchmark_description = resolve_benchmark_metadata(
             args.benchmark_name,
@@ -904,6 +905,7 @@ class BenchmarkQueriesCommand(QleverCommand):
             yml_name,
             yml_description,
             dataset,
+            args.main_command_name,
         )
 
         # Launch the queries one after the other and for each print: the
@@ -917,10 +919,11 @@ class BenchmarkQueriesCommand(QleverCommand):
             "queries": [],
         }
         if args.result_file:
-            if timeout:
-                result_yml_query_records["timeout"] = timeout
+            result_yml_query_records["timeout"] = timeout
 
-            index_time, index_size = compute_index_stats()
+            index_time, index_size = compute_index_stats(
+                self.index_stats_command()
+            )
             result_yml_query_records["index_time"] = index_time
             result_yml_query_records["index_size"] = index_size
 
@@ -946,7 +949,7 @@ class BenchmarkQueriesCommand(QleverCommand):
                 with mute_log():
                     clear_cache_successful = ClearCacheCommand().execute(args)
                 if not clear_cache_successful:
-                    log.warn("Failed to clear the cache")
+                    log.warning("Failed to clear the cache")
 
             # Remove OFFSET and LIMIT (after the last closing bracket).
             if args.remove_offset_and_limit or args.limit:
@@ -1005,7 +1008,8 @@ class BenchmarkQueriesCommand(QleverCommand):
                     colored(
                         pretty_printed_query(
                             query, args.show_prefixes, args.system
-                        ),
+                        )
+                        or query,
                         "cyan",
                     )
                 )
@@ -1036,7 +1040,7 @@ class BenchmarkQueriesCommand(QleverCommand):
             server_restarted = False
             try:
                 max_time = None
-                if args.restart_on_hang and timeout:
+                if args.restart_on_hang:
                     max_time = timeout + 30
                 http_code = run_curl_command(
                     sparql_endpoint,
@@ -1060,12 +1064,14 @@ class BenchmarkQueriesCommand(QleverCommand):
 
                 # If curl timed out after hitting max_time = 30s
                 if "exit code 28" in str(e) and args.restart_on_hang:
-                    server_restarted = restart_server()
+                    server_restarted = restart_server(args.main_command_name)
                 # If server is not responding and has crashed
                 elif (
                     "exit code 52" in str(e) or "exit code 7" in str(e)
                 ) and args.restart_on_hang:
-                    server_restarted = restart_server(start_only=True)
+                    server_restarted = restart_server(
+                        args.main_command_name, start_only=True
+                    )
 
                 if args.log_level == "DEBUG":
                     traceback.print_exc()
@@ -1107,7 +1113,8 @@ class BenchmarkQueriesCommand(QleverCommand):
                     description=description,
                     query=pretty_printed_query(
                         query, args.show_prefixes, args.system
-                    ),
+                    )
+                    or query,
                     client_time=time_seconds,
                     result=query_results,
                     result_size=result_length,
@@ -1166,7 +1173,8 @@ class BenchmarkQueriesCommand(QleverCommand):
                         colored(
                             pretty_printed_query(
                                 query, args.show_prefixes, args.system
-                            ),
+                            )
+                            or query,
                             "cyan",
                         )
                     )

@@ -26,6 +26,7 @@ class TestIndexCommand(unittest.TestCase):
     ):
         # Setup args
         args = MagicMock()
+        args.resource_usage_plot_only = False
         args.name = "TestName"
         args.format = "turtle"
         args.cat_input_files = "cat input.nt"
@@ -36,6 +37,7 @@ class TestIndexCommand(unittest.TestCase):
         args.use_patterns = True
         args.parallel_parsing = False
         args.add_has_word_triples = False
+        args.has_word_normalization = None
         args.text_index = "Test Index"
         args.stxxl_memory = False
         args.system = "native"
@@ -46,9 +48,16 @@ class TestIndexCommand(unittest.TestCase):
         args.image = "test_image"
         args.multi_input_json = False
         args.ulimit = None
+        args.geo_cell_grid_level = None
+        args.geo_cell_grid_scheme = None
+        args.geo_point_encoding = None
+        args.parsed_geometries_min_length = None
         args.encode_as_id = None
         args.parser_buffer_size = None
+        args.index_rows_per_block = None
         args.materialized_views = None
+        args.resource_usage_log = "yes"
+        args.resource_usage_interval = 1
 
         # Mock input_files_exist, get_total_file_size,
         # get_existing_index_files, run_command and containerize
@@ -110,6 +119,7 @@ class TestIndexCommand(unittest.TestCase):
     ):
         # Setup args
         args = MagicMock()
+        args.resource_usage_plot_only = False
         args.name = "TestName"
         args.format = "turtle"
         args.cat_input_files = "cat input.nt"
@@ -119,6 +129,7 @@ class TestIndexCommand(unittest.TestCase):
         args.only_pso_and_pos_permutations = False
         args.use_patterns = True
         args.add_has_word_triples = False
+        args.has_word_normalization = None
         args.text_index = None
         args.stxxl_memory = None
         args.system = "native"
@@ -173,6 +184,7 @@ class TestIndexCommand(unittest.TestCase):
     ):
         # Setup args
         args = MagicMock()
+        args.resource_usage_plot_only = False
         args.name = "TestName"
         args.format = "turtle"
         args.cat_input_files = "cat input.nt"
@@ -182,6 +194,7 @@ class TestIndexCommand(unittest.TestCase):
         args.only_pso_and_pos_permutations = False
         args.use_patterns = True
         args.add_has_word_triples = False
+        args.has_word_normalization = None
         args.text_index = None
         args.stxxl_memory = None
         args.system = "native"
@@ -238,6 +251,7 @@ class TestIndexCommand(unittest.TestCase):
     ):
         # Setup args
         args = MagicMock()
+        args.resource_usage_plot_only = False
         args.name = "TestName"
         args.format = "turtle"
         args.cat_input_files = "cat input.nt"
@@ -248,6 +262,7 @@ class TestIndexCommand(unittest.TestCase):
         args.use_patterns = True
         args.parallel_parsing = False
         args.add_has_word_triples = False
+        args.has_word_normalization = None
         args.text_index = None
         args.stxxl_memory = None
         args.system = "native"
@@ -258,9 +273,16 @@ class TestIndexCommand(unittest.TestCase):
         args.image = "test_image"
         args.multi_input_json = False
         args.ulimit = None
+        args.geo_cell_grid_level = None
+        args.geo_cell_grid_scheme = None
+        args.geo_point_encoding = None
+        args.parsed_geometries_min_length = None
         args.encode_as_id = None
         args.parser_buffer_size = None
+        args.index_rows_per_block = None
         args.materialized_views = None
+        args.resource_usage_log = "yes"
+        args.resource_usage_interval = 1
 
         # Mock input_files_exist, get_total_file_size,
         # get_existing_index_files, run_command and containerize
@@ -295,6 +317,7 @@ class TestIndexCommand(unittest.TestCase):
     def test_execute_get_input_options_error(self, mock_json, mock_log):
         # Setup args
         args = MagicMock()
+        args.resource_usage_plot_only = False
         args.cat_input_files = False
         args.multi_input_json = '{"cmd": "test_data"}'
 
@@ -323,8 +346,10 @@ class TestIndexCommand(unittest.TestCase):
     def test_execute_cat_files_and_multi_json(self, mock_log):
         # Setup args
         args = MagicMock()
+        args.resource_usage_plot_only = False
         args.cat_input_files = True
         args.multi_input_json = True
+        args.main_command_name = "qlever"
 
         # Instantiate IndexCommand and execute the function
         result = IndexCommand().execute(args)
@@ -353,6 +378,7 @@ class TestIndexCommand(unittest.TestCase):
     ):
         # Setup args
         args = MagicMock()
+        args.resource_usage_plot_only = False
         args.name = "TestName"
         args.index_binary = "/test/path/index-binary"
         args.multi_input_json = True
@@ -360,6 +386,7 @@ class TestIndexCommand(unittest.TestCase):
         args.only_pso_and_pos_permutations = True
         args.use_patterns = "no"
         args.add_has_word_triples = False
+        args.has_word_normalization = None
         args.text_index = "from_text_records_and_literals"
         args.stxxl_memory = True
         args.input_files = "*.nt"
@@ -368,9 +395,16 @@ class TestIndexCommand(unittest.TestCase):
         args.vocabulary_type = "on-disk-compressed"
         args.show = True
         args.ulimit = None
+        args.geo_cell_grid_level = None
+        args.geo_cell_grid_scheme = None
+        args.geo_point_encoding = "lat-major"
+        args.parsed_geometries_min_length = 100000
         args.encode_as_id = None
         args.parser_buffer_size = None
+        args.index_rows_per_block = 4000
         args.materialized_views = None
+        args.resource_usage_log = "yes"
+        args.resource_usage_interval = 1
 
         # Mock get_input_options_for_json
         mock_input_json.return_value = "test_input_stream"
@@ -384,11 +418,15 @@ class TestIndexCommand(unittest.TestCase):
             f" -i {args.name} -s {args.name}.settings.json"
             f" --vocabulary-type {args.vocabulary_type}"
             f" {mock_input_json.return_value}"
+            f" --geo-point-encoding {args.geo_point_encoding}"
+            f" --parsed-geometries-min-length"
+            f" {args.parsed_geometries_min_length}"
             f" --only-pso-and-pos-permutations"
             f" --no-patterns -w {args.name}.wordsfile.tsv"
             f" -d {args.name}.docsfile.tsv"
             f" --text-words-from-literals"
             f" --stxxl-memory {args.stxxl_memory}"
+            f" --index-rows-per-block {args.index_rows_per_block}"
             f" 2>&1 | tee {args.name}.index-log.txt"
         )
         settings_json_cmd = (

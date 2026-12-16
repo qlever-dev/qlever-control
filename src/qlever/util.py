@@ -1,24 +1,49 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import glob
+import os
 import re
 import secrets
 import shlex
 import shutil
+import signal
 import socket
 import string
 import subprocess
 import time
+from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple
 
 import psutil
+import yaml
 
-from qlever import script_name
 from qlever.log import log
+
+
+def dict_to_yaml(dictionary: dict) -> str:
+    """
+    Dump a dict to YAML, using the `|` block style for multiline strings.
+    """
+
+    class MultiLineDumper(yaml.SafeDumper):
+        def represent_scalar(self, tag, value, style=None):
+            # The `|` style does not work as expected with `\r\n`.
+            value = value.replace("\r\n", "\n")
+            if isinstance(value, str) and "\n" in value:
+                style = "|"
+            return super().represent_scalar(tag, value, style)
+
+    return yaml.dump(
+        dictionary,
+        sort_keys=False,
+        allow_unicode=True,
+        Dumper=MultiLineDumper,
+    )
 
 
 def get_total_file_size(
@@ -46,7 +71,7 @@ def run_command(
     show_output: bool = False,
     show_stderr: bool = False,
     use_popen: bool = False,
-) -> Optional[str | subprocess.Popen]:
+) -> str | subprocess.Popen | None:
     """
     Run the given command and throw an exception if the exit code is non-zero.
     If `return_output` is `True`, return what the command wrote to `stdout`.
@@ -80,8 +105,11 @@ def run_command(
     # generic message (which is also what `subprocess.run` does with
     # `check=True`).
     if result.returncode != 0:
-        if len(result.stderr) > 0:
-            raise Exception(result.stderr.replace("\n", " ").strip())
+        # `result.stderr` is `None` when stderr was not captured (i.e., when
+        # `show_stderr` is `True` and it went straight to the terminal).
+        stderr = result.stderr or ""
+        if len(stderr) > 0:
+            raise Exception(stderr.replace("\n", " ").strip())
         else:
             raise Exception(
                 f"Command failed with exit code {result.returncode}, "
@@ -147,15 +175,47 @@ def run_curl_command(
     return result.stdout
 
 
-def is_qlever_server_alive(endpoint_url: str) -> bool:
+def pretty_printed_query(
+    query: str, show_prefixes: bool, system: str = "docker"
+) -> str | None:
     """
-    Helper function that checks if a QLever server is running on the given
-    endpoint. Return `True` if the server is alive, `False` otherwise.
+    Pretty-print a SPARQL query using the sparql-formatter Docker image.
+    Optionally strips PREFIX declarations from the output. Argument
+    `system` can either be docker or podman. Returns None if the query
+    could not be pretty-printed.
     """
+    from qlever.containerize import Containerize
 
+    if system not in Containerize.supported_systems():
+        system = "docker"
+    remove_prefixes_cmd = " | sed '/^PREFIX /Id'" if not show_prefixes else ""
+    pretty_print_query_cmd = (
+        f"echo {shlex.quote(query)}"
+        f" | {system} run -i --rm docker.io/sparqling/sparql-formatter"
+        f"{remove_prefixes_cmd} | grep -v '^$'"
+    )
+    try:
+        query_pretty_printed = run_command(
+            pretty_print_query_cmd, return_output=True
+        )
+        return query_pretty_printed.rstrip()
+    except Exception as e:
+        log.debug(f"Failed to pretty-print query, returning None: {e}")
+        return None
+
+
+def is_qlever_server_alive(
+    endpoint_url: str, max_time: int | None = None
+) -> bool:
+    """Check if a QLever server is running on the given endpoint.
+
+    `max_time` (seconds) caps the curl invocation when set; default is
+    unbounded so existing callers behave as before.
+    """
     message = "from the `qlever` CLI"
+    max_time_flag = f"--max-time {max_time} " if max_time is not None else ""
     curl_cmd = (
-        f"curl -s {endpoint_url}/ping"
+        f"curl -s {max_time_flag}{endpoint_url}/ping"
         f" --data-urlencode msg={shlex.quote(message)}"
     )
     log.debug(curl_cmd)
@@ -166,7 +226,9 @@ def is_qlever_server_alive(endpoint_url: str) -> bool:
         return False
 
 
-def get_existing_index_files(basename: str, add_non_essential: bool = False) -> list[str]:
+def get_existing_index_files(
+    basename: str, add_non_essential: bool = False
+) -> list[str]:
     """
     Helper function that returns a list of all index files for `basename` in
     the current working directory.
@@ -175,7 +237,9 @@ def get_existing_index_files(basename: str, add_non_essential: bool = False) -> 
     # Essential index files.
     existing_index_files = []
     existing_index_files.extend(Path.cwd().glob(f"{basename}.index.*"))
-    existing_index_files.extend(Path.cwd().glob(f"{basename}.internal.index.*"))
+    existing_index_files.extend(
+        Path.cwd().glob(f"{basename}.internal.index.*")
+    )
     existing_index_files.extend(Path.cwd().glob(f"{basename}.text.*"))
     existing_index_files.extend(Path.cwd().glob(f"{basename}.vocabulary.*"))
     existing_index_files.extend(Path.cwd().glob(f"{basename}.meta-data.json"))
@@ -184,12 +248,29 @@ def get_existing_index_files(basename: str, add_non_essential: bool = False) -> 
     # Non-essential index files.
     if add_non_essential:
         existing_index_files.extend(Path.cwd().glob(f"{basename}.view.*"))
-        existing_index_files.extend(Path.cwd().glob(f"{basename}.settings.json"))
-        existing_index_files.extend(Path.cwd().glob(f"{basename}.index-log.txt"))
-        existing_index_files.extend(Path.cwd().glob(f"{basename}.server-log.txt"))
+        existing_index_files.extend(
+            Path.cwd().glob(f"{basename}.settings.json")
+        )
+        existing_index_files.extend(
+            Path.cwd().glob(f"{basename}.index-log.txt")
+        )
+        existing_index_files.extend(
+            Path.cwd().glob(f"{basename}.server-log.txt")
+        )
 
     # Return only the file names, not the full paths.
     return [path.name for path in existing_index_files]
+
+
+def resource_usage_prefix(engine: str, dataset: str) -> str:
+    """
+    Name that the resource-usage log and plot start with, that is
+    `<dataset>.<engine>`. The engine goes after the dataset, so that it
+    is clear which engine a log or plot belongs to. QLever's own binaries
+    write the log and do not know the engine name, so QLever gets plain
+    `<dataset>`.
+    """
+    return dataset if engine == "qlever" else f"{dataset}.{engine}"
 
 
 def show_process_info(psutil_process, cmdline_regex, show_heading=True):
@@ -323,8 +404,178 @@ def stop_process_with_regex(cmdline_regex: str) -> list[bool] | None:
                 f"{pinfo['username']} with command line: {cmdline}"
             )
             log.info("")
+            # A process that `start` runs as a systemd user service would
+            # just be restarted after a kill, so stop its unit instead.
+            unit = systemd_unit_of_process(pinfo["pid"])
+            if unit is not None and stop_systemd_unit(unit):
+                log.info(
+                    f'The process runs as systemd unit "{unit}", '
+                    "which is now stopped"
+                )
+                stop_process_results.append(True)
+                continue
             stop_process_results.append(stop_process(proc, pinfo))
     return stop_process_results
+
+
+def systemd_unit_name(name: str) -> str:
+    """
+    The name of the transient systemd user service in which `start` runs the
+    server for the dataset with the given `name` (if it runs it as such a
+    service, see `start`).
+    """
+    return f"qlever.server.{name}"
+
+
+def systemd_user_env() -> dict[str, str]:
+    """
+    The environment for `systemctl --user`, `systemd-run --user`, and
+    `loginctl`. Outside of a login session (for example, in a cron job), the
+    variables that point to the user's systemd instance are not set, so they
+    are filled in with their standard values.
+    """
+    env = os.environ.copy()
+    runtime_dir = env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime_dir}/bus")
+    return env
+
+
+def systemd_linger_status() -> str | None:
+    """
+    Whether lingering is enabled for the current user ("yes" or "no"), that
+    is, whether the user's systemd instance and its services keep running
+    after the last login session ends. `None` if `loginctl` cannot tell (no
+    systemd, or no user instance).
+    """
+    if shutil.which("loginctl") is None:
+        return None
+    result = subprocess.run(
+        ["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=systemd_user_env(),
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def systemd_unit_property(unit: str, name: str) -> str | None:
+    """
+    The value of the property `name` of the systemd user service `unit`, as
+    `systemctl show` prints it. `None` if there is no `systemctl` or it
+    fails (for example, without a user instance of systemd).
+    """
+    if shutil.which("systemctl") is None:
+        return None
+    result = subprocess.run(
+        ["systemctl", "--user", "show", unit, "-p", name, "--value"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=systemd_user_env(),
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def systemd_unit_is_loaded(unit: str) -> bool:
+    """
+    Whether the systemd user service `unit` currently exists (active,
+    restarting, or failed). `False` if there is no `systemctl`.
+    """
+    return systemd_unit_property(unit, "LoadState") == "loaded"
+
+
+def systemd_unit_is_active(unit: str) -> bool:
+    """
+    Whether the systemd user service `unit` is active, that is, the server
+    process is running (not restarting after a crash, not failed). `False`
+    if there is no `systemctl`.
+    """
+    if shutil.which("systemctl") is None:
+        return False
+    result = subprocess.run(
+        ["systemctl", "--user", "is-active", "--quiet", unit],
+        capture_output=True,
+        check=False,
+        env=systemd_user_env(),
+    )
+    return result.returncode == 0
+
+
+def systemd_unit_of_process(pid: int) -> str | None:
+    """
+    The systemd user service in which `start` runs the process with the given
+    `pid` (see `systemd_unit_name`), or `None` if it does not run in one. This
+    is read from the control group of the process, so it also finds a server
+    that was started under another name or from another directory.
+    """
+    try:
+        cgroup = Path(f"/proc/{pid}/cgroup").read_text()
+    except OSError:
+        return None
+    match = re.search(r"/(qlever\.server\.[^/]+)\.service", cgroup)
+    return match.group(1) if match else None
+
+
+def systemd_unit_restarts(unit: str) -> int:
+    """
+    How often systemd has restarted the server of the systemd user service
+    `unit` since the unit was created. `0` if there is no `systemctl` or no
+    such unit.
+    """
+    restarts = systemd_unit_property(unit, "NRestarts")
+    return int(restarts) if restarts and restarts.isdigit() else 0
+
+
+def stop_systemd_unit(unit: str) -> bool:
+    """
+    Stop the systemd user service `unit` if it exists (this also ends the
+    automatic restarts) and forget it. Return `True` iff it existed and could
+    be stopped (a failure is logged).
+    """
+    if not systemd_unit_is_loaded(unit):
+        return False
+    result = subprocess.run(
+        ["systemctl", "--user", "stop", unit],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=systemd_user_env(),
+    )
+    if result.returncode != 0:
+        reason = result.stderr.strip() or f"exit code {result.returncode}"
+        log.error(f'Could not stop systemd unit "{unit}": {reason}')
+        return False
+    subprocess.run(
+        ["systemctl", "--user", "reset-failed", unit],
+        capture_output=True,
+        check=False,
+        env=systemd_user_env(),
+    )
+    return True
+
+
+def binary_help_command(binary: str, args) -> str:
+    """
+    The command that runs `binary --help` (inside the container system if
+    `--system` is one, using the image from `--image`).
+    """
+    from qlever.containerize import Containerize
+
+    is_containerized = args.system in Containerize.supported_systems()
+    cmd = f"{binary} --help"
+    if is_containerized and args.engine_short_name == "qlever":
+        cmd = Containerize().containerize_command(
+            cmd,
+            args.system,
+            "run --rm",
+            args.image,
+            "qlever.check-binary",
+            volumes=[("$(pwd)", "/index")],
+            working_directory="/index",
+            disable_selinux=getattr(args, "disable_selinux", "no") == "yes",
+        )
+    return cmd
 
 
 def binary_exists(binary: str, cmd_arg: str, args) -> bool:
@@ -335,22 +586,8 @@ def binary_exists(binary: str, cmd_arg: str, args) -> bool:
     from qlever.containerize import Containerize
 
     is_containerized = args.system in Containerize.supported_systems()
-    cmd = f"{binary} --help"
-    disable_selinux = getattr(args, "disable_selinux", "no") == "yes"
-    if is_containerized and script_name == "qlever":
-        cmd = Containerize().containerize_command(
-            cmd,
-            args.system,
-            "run --rm",
-            args.image,
-            "qlever.check-binary",
-            volumes=[("$(pwd)", "/index")],
-            working_directory="/index",
-            disable_selinux=disable_selinux,
-        )
-
     try:
-        run_command(cmd)
+        run_command(binary_help_command(binary, args))
         return True
     except Exception as e:
         if is_containerized and (
@@ -386,7 +623,7 @@ def is_server_alive(url: str) -> bool:
         return False
 
 
-def input_files_exist(input_files: str) -> bool:
+def input_files_exist(input_files: str, main_command_name: str) -> bool:
     """
     Check if all of the input files exist in current working directory.
     """
@@ -395,7 +632,7 @@ def input_files_exist(input_files: str) -> bool:
             log.error(f'No file matching "{pattern}" found')
             log.info("")
             log.info(
-                f"Did you call `{script_name} get-data`? If you did, "
+                f"Did you call `{main_command_name} get-data`? If you did, "
                 "check GET_DATA_CMD and INPUT_FILES in the Qleverfile"
             )
             return False
@@ -451,18 +688,148 @@ def get_container_image_id(system: str, image: str) -> str:
     return image_id
 
 
-def get_ini_sed_cmd(
-    section: str, option: str, new_value: str, is_suffix: bool = False
+def edit_option_line(
+    line: str,
+    new_value: str,
+    is_suffix: bool,
+    inline_comment_prefix: str | None,
 ) -> str:
     """
-    Generates a cross-platform sed command to update the value of a
-    key = value pair or append to one (by using is_suffix = True) in an INI file.
+    Return `line` with its value replaced by `new_value`, or with
+    `new_value` appended to it if `is_suffix` is true. An inline comment
+    after the value is kept.
     """
+    # Split off an inline comment (whitespace followed by the comment
+    # prefix) so that only the value part is edited.
+    value_part = line
+    comment_part = ""
+    if inline_comment_prefix is not None:
+        comment_match = re.search(
+            rf"\s{re.escape(inline_comment_prefix)}", line
+        )
+        if comment_match:
+            value_part = line[: comment_match.start()]
+            comment_part = "\t" + line[comment_match.start() :].strip()
+
     if is_suffix:
-        pattern = f"s/(^{option}.*)/\\1{new_value}/"
+        new_line = value_part.rstrip() + new_value
     else:
-        pattern = f"s/(^{option}[[:space:]]*=[[:space:]]*).*/\\1{new_value}/"
-    return f"sed -E '/^\\[{section}\\]/,/^\\[/ {pattern}'"
+        # Keep everything up to and including the `=` and the spacing
+        # after it, replace the old value.
+        # The non-greedy `\S+?` splits at the first `=`, like
+        # `ConfigParser` does.
+        prefix_end = re.match(r"^\s*\S+?\s*=\s*", value_part).end()
+        new_line = value_part[:prefix_end] + new_value
+    return new_line + comment_part
+
+
+def update_ini_values(
+    lines: list[str],
+    updates: dict[str, dict[str, tuple[str, bool]]],
+    inline_comment_prefix: str | None = None,
+) -> list[str]:
+    """
+    Update values in INI-style file content given as `lines` and return
+    the modified lines, preserving comments and unrelated lines.
+
+    `updates` maps `{section: {option: (new_value, is_suffix)}}`. An
+    existing option gets its value replaced, or `new_value` appended to
+    it if `is_suffix` is true. A missing option is added at the end of
+    its section, aligned with the section's existing options, a missing
+    section at the end of the file (suffix entries are skipped there,
+    they have no value to append to).
+
+    `inline_comment_prefix` is what starts a comment after a value on
+    the same line. If None, the whole line is treated as the value.
+    """
+    options_applied = {section: set() for section in updates}
+    sections_seen = set()
+    result_lines = []
+    current_section = None
+    # Per section, the column of the `=` of the last option line seen,
+    # so that added options can be aligned with the existing ones.
+    equals_columns = {}
+
+    def missing_option_lines(section: str) -> list[str]:
+        """
+        Lines for options of `section` that were not found in the file.
+        """
+        column = equals_columns.get(section)
+
+        def option_line(option: str, value: str) -> str:
+            if column is not None and len(option) < column:
+                return f"{option.ljust(column)}= {value}"
+            return f"{option} = {value}"
+
+        return [
+            option_line(option, value)
+            for option, (value, is_suffix) in updates[section].items()
+            if option not in options_applied[section] and not is_suffix
+        ]
+
+    def flush_missing_options(section: str):
+        """
+        Insert options of `section` that were not found in the file,
+        before any blank lines that separate it from the next section.
+        """
+        insert_at = len(result_lines)
+        while insert_at > 0 and result_lines[insert_at - 1].strip() == "":
+            insert_at -= 1
+        result_lines[insert_at:insert_at] = missing_option_lines(section)
+
+    for line in lines:
+        stripped = line.strip()
+
+        # Section headers like `[server]`. Commented-out headers like
+        # `;[server]` do not match because of the `^` anchor.
+        header_match = re.match(r"^\[([^\]]+)\]", stripped)
+        if header_match:
+            # Add options that were missing from the section we leave.
+            if current_section in updates:
+                flush_missing_options(current_section)
+            current_section = header_match.group(1)
+            sections_seen.add(current_section)
+            result_lines.append(line)
+            continue
+
+        if current_section not in updates:
+            result_lines.append(line)
+            continue
+
+        # The non-greedy `\S+?` splits at the first `=`, like
+        # `ConfigParser` does.
+        option_match = re.match(r"^(\S+?)\s*=\s*", stripped)
+        if option_match:
+            equals_columns[current_section] = (
+                re.match(r"^\s*\S+?\s*=", line).end() - 1
+            )
+        if (
+            option_match is None
+            or option_match.group(1) not in updates[current_section]
+        ):
+            result_lines.append(line)
+            continue
+
+        option_name = option_match.group(1)
+        new_value, is_suffix = updates[current_section][option_name]
+        result_lines.append(
+            edit_option_line(line, new_value, is_suffix, inline_comment_prefix)
+        )
+        options_applied[current_section].add(option_name)
+
+    # Add options missing from the last section in the file.
+    if current_section in updates:
+        flush_missing_options(current_section)
+
+    # Add sections that were not in the file at all, each preceded by a
+    # blank line.
+    for section in updates:
+        if section not in sections_seen:
+            result_lines.append("")
+            result_lines.append(f"[{section}]")
+            result_lines.extend(missing_option_lines(section))
+
+    return result_lines
 
 
 def parse_memory(value: str) -> str:
@@ -475,6 +842,52 @@ def parse_memory(value: str) -> str:
             f"Invalid memory size '{value}'. Use format like 4G, 32G."
         )
     return value.upper()
+
+
+# The number of seconds per time unit. These are also the units accepted
+# for a timeout, smaller units are left out because the server only keeps
+# whole seconds.
+SECONDS_PER_TIME_UNIT = {"s": 1, "min": 60, "h": 3600}
+
+# A timeout is a positive whole number followed by one of the units above.
+TIMEOUT_PATTERN = re.compile(rf"([1-9]\d*)({'|'.join(SECONDS_PER_TIME_UNIT)})")
+
+
+def parse_timeout(value: str) -> str:
+    """
+    Validate a timeout string like `180s` or `5min`.
+    """
+    if not TIMEOUT_PATTERN.fullmatch(value):
+        unit_names = ", ".join(f"`{unit}`" for unit in SECONDS_PER_TIME_UNIT)
+        raise argparse.ArgumentTypeError(
+            f"Invalid timeout `{value}`. "
+            f"Use a whole number followed by one of {unit_names}, "
+            "for example `30s` or `5min`. "
+            "The server only supports whole seconds."
+        )
+    return value
+
+
+def timeout_seconds(value: str) -> int:
+    """
+    A timeout like `5min` as a number of seconds. Expects a value that
+    `parse_timeout` has accepted.
+    """
+    number, unit = TIMEOUT_PATTERN.fullmatch(value).groups()
+    return int(number) * SECONDS_PER_TIME_UNIT[unit]
+
+
+def positive_int(value: str) -> int:
+    """
+    Parse a CLI value as an `int` and reject anything that is not a
+    positive integer. Used as an argparse `type`.
+    """
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError(
+            f"Invalid value '{value}'. Must be a positive integer."
+        )
+    return number
 
 
 def add_memory_options(subparser, index=True, server=True):
@@ -509,11 +922,19 @@ def add_memory_options(subparser, index=True, server=True):
 def tail_log_file(
     log_file: Path,
     max_wait_seconds: int = 30,
+    from_beginning: bool = True,
+    stop_after: str | None = None,
 ) -> subprocess.Popen | None:
     """
-    Wait for the log file to appear and start tailing it from the
-    beginning. The old log file should be deleted before calling this
-    function.
+    Wait for the log file to appear and start tailing it. With
+    `from_beginning`, the whole file is shown (this assumes that the log
+    file of a previous run was deleted or rotated away before calling
+    this function); otherwise, only lines written after the tail starts
+    are shown (for a log file that is appended to). With `stop_after` (a
+    regular expression), the tail stops by itself after the first line that
+    matches it (for example, the line that says that the server is ready);
+    if no such line comes, it runs until the caller stops it via
+    `stop_tailing`.
 
     Returns the tail process, or None if the log file was not created
     within `max_wait_seconds`.
@@ -528,5 +949,159 @@ def tail_log_file(
             return None
         time.sleep(0.1)
         waited += 0.1
-    tail_cmd = f"exec tail -n +1 -f {log_file}"
-    return subprocess.Popen(tail_cmd, shell=True)
+    tail_from = "+1" if from_beginning else "0"
+    tail_cmd = f"tail -n {tail_from} -f {shlex.quote(str(log_file))}"
+    if stop_after is not None:
+        # The `awk` prints each line right away and quits after the first line
+        # that matches `stop_after` (passed as data, so that it can be any
+        # regular expression). The `tail` then ends by itself, either at once
+        # (GNU `tail` notices that its output is gone) or with the next line
+        # it cannot write, and `stop_tailing` gets it in any case. (Not
+        # `sed -u`, which is GNU-only.)
+        tail_cmd += (
+            f" | awk -v pattern={shlex.quote(stop_after)}"
+            " '{print; fflush()} $0 ~ pattern {exit}'"
+        )
+    # In a session of its own, so that `stop_tailing` can end the whole
+    # pipeline, not just the shell that runs it.
+    return subprocess.Popen(tail_cmd, shell=True, start_new_session=True)
+
+
+def stop_tailing(tail_proc: subprocess.Popen) -> None:
+    """
+    Stop a tail started by `tail_log_file`, including the filter behind it.
+    """
+    # Only ever signal the process group of a real child. In particular,
+    # `killpg(1)` would be `kill(-1)`, a signal to every process of the user
+    # (which happened once with a mocked `Popen` in a test).
+    pid = tail_proc.pid
+    if not isinstance(pid, int) or pid <= 1:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGTERM)
+
+
+class PhaseMarkers(NamedTuple):
+    """
+    Timestamp markers delimiting each phase of an index build. Any
+    marker absent from the log is None. `permutations` holds one
+    (begin_time, name) pair per permutation, in log order.
+    """
+
+    overall_begin: datetime | None
+    merge_begin: datetime | None
+    convert_begin: datetime | None
+    permutations: list[tuple[datetime, str]]
+    normal_end: datetime | None
+    text_begin: datetime | None
+    text_end: datetime | None
+
+
+def parse_phase_markers(lines: list[str]) -> PhaseMarkers:
+    """
+    Scan index-build log lines and extract the timestamp markers that
+    delimit each indexing phase. Handles both the old and new
+    permutation log formats. Absent timestamps come back as None;
+    callers decide how to report missing phases.
+    """
+    current_line = 0
+
+    # Find the next line at or after `current_line` matching `regex` and
+    # parse its leading timestamp. Returns (timestamp, match). When
+    # nothing matches and `update_current_line` is False, the cursor is
+    # rewound so a failed lookup does not consume the rest of the log.
+    def find_next_line(regex: str, update_current_line: bool = True):
+        nonlocal current_line
+        current_line_backup = current_line
+        timestamp_regex = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"
+        timestamp_format = "%Y-%m-%d %H:%M:%S"
+        while current_line < len(lines):
+            line = lines[current_line]
+            current_line += 1
+            regex_match = re.search(regex, line)
+            if regex_match:
+                try:
+                    return datetime.strptime(
+                        re.match(timestamp_regex, line).group(),
+                        timestamp_format,
+                    ), regex_match
+                except Exception as parse_error:
+                    log.error(
+                        f"Could not parse timestamp of form "
+                        f'"{timestamp_regex}" from line '
+                        f' "{line.rstrip()}" ({parse_error})'
+                    )
+        if not update_current_line:
+            current_line = current_line_backup
+        return None, None
+
+    overall_begin, _ = find_next_line(r"INFO:\s*Processing")
+    merge_begin, _ = find_next_line(r"INFO:\s*Merging partial vocab")
+    convert_begin, _ = find_next_line(r"INFO:\s*Converting triples")
+
+    # Collect permutations. The old log format announces a permutation
+    # with "Creating a pair" and names it later in "Writing meta data
+    # for ..."; the new format names it directly in "Creating
+    # permutations ...".
+    permutations = []
+    while True:
+        perm_begin, _ = find_next_line(
+            r"INFO:\s*Creating a pair", update_current_line=False
+        )
+        if perm_begin is None:
+            perm_begin, perm_info = find_next_line(
+                r"INFO:\s*Creating permutations ([A-Z]+ and [A-Z]+)",
+                update_current_line=False,
+            )
+        else:
+            _, perm_info = find_next_line(
+                r"INFO:\s*Writing meta data for ([A-Z]+ and [A-Z]+)",
+                update_current_line=False,
+            )
+        if perm_info is None:
+            break
+        name = perm_info.group(1).replace(" and ", " & ")
+        permutations.append((perm_begin, name))
+
+    normal_end, _ = find_next_line(r"INFO:\s*Index build completed")
+    text_begin, _ = find_next_line(
+        r"INFO:\s*Adding text index", update_current_line=False
+    )
+    text_end, _ = find_next_line(
+        r"INFO:\s*Text index build comp", update_current_line=False
+    )
+
+    return PhaseMarkers(
+        overall_begin=overall_begin,
+        merge_begin=merge_begin,
+        convert_begin=convert_begin,
+        permutations=permutations,
+        normal_end=normal_end,
+        text_begin=text_begin,
+        text_end=text_end,
+    )
+
+
+def iter_permutation_phases(
+    permutations: list[tuple[datetime, str]],
+    normal_end: datetime | None,
+) -> Iterator[tuple[str, datetime, datetime | None]]:
+    """
+    Yield (name, begin, end) for each permutation phase. A permutation
+    ends where the next one begins, or at `normal_end` for the last.
+    Repeated names are disambiguated with a numeric suffix.
+    """
+    seen = set()
+    for index, (begin, name) in enumerate(permutations):
+        end = (
+            permutations[index + 1][0]
+            if index + 1 < len(permutations)
+            else normal_end
+        )
+        if name in seen:
+            suffix = 2
+            while f"{name} ({suffix})" in seen:
+                suffix += 1
+            name = f"{name} ({suffix})"
+        seen.add(name)
+        yield name, begin, end

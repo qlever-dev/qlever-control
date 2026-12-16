@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
-from typing import Optional
 
 from qlever.log import log
 from qlever.util import get_random_string, run_command
@@ -39,8 +39,9 @@ class Containerize:
         container_name: str,
         volumes: list[tuple[str, str]] = [],
         ports: list[tuple[int, int]] = [],
-        working_directory: Optional[str] = None,
+        working_directory: str | None = None,
         use_bash: bool = True,
+        seccomp_profile: str | None = None,
         disable_selinux: bool = False,
     ) -> str:
         """
@@ -77,6 +78,14 @@ class Containerize:
         working_directory_option = (
             f" -w {working_directory}" if working_directory is not None else ""
         )
+        # Optional seccomp profile (absolute path, so that the command works
+        # independently of the directory it is executed from).
+        seccomp_option = (
+            " --security-opt seccomp="
+            + shlex.quote(os.path.abspath(os.path.expanduser(seccomp_profile)))
+            if seccomp_profile
+            else ""
+        )
 
         # If SELinux is disabled for the container, add the security option
         # so that the container can access bind-mounted host files.
@@ -96,6 +105,7 @@ class Containerize:
             f"{working_directory_option}"
             f" --name {container_name}"
             f" --init"
+            f"{seccomp_option}"
         )
         if use_bash:
             containerized_cmd += (
@@ -156,7 +166,7 @@ class Containerize:
             return False
 
     @staticmethod
-    def run_in_container(cmd: str, args) -> Optional[str]:
+    def run_in_container(cmd: str, args) -> str | None:
         """
         Run an arbitrary command in the qlever container and return its output.
         """
