@@ -72,22 +72,16 @@ def execute_command(args: argparse.Namespace) -> None:
             "Command failed with exception, full traceback: "
             f"{traceback.format_exc()}"
         )
-        # Path of this engine's command modules, so that the hint below only
-        # fires for tracebacks coming from them. A command class defined
-        # outside a `commands` package gets no hint.
-        module = type(command_object).__module__
-        package, separator, _ = module.rpartition(".commands.")
-        commands_path = (
-            package.replace(".", "/") + "/commands" if separator else None
-        )
+        # The hint below should only appear for errors that come from the
+        # folder of the command.
+        package = type(command_object).__module__.rpartition(".")[0]
+        command_dir = package.replace(".", "/")
 
         match_error = re.search(r"object has no attribute '(.+)'", str(e))
-        match_trace = None
-        if commands_path:
-            match_trace = re.search(
-                rf"({commands_path}/.+\.py)\", line (\d+)",
-                traceback.format_exc(),
-            )
+        match_trace = re.search(
+            rf"({command_dir}/.+\.py)\", line (\d+)",
+            traceback.format_exc(),
+        )
         if isinstance(e, AttributeError) and match_error and match_trace:
             attribute = match_error.group(1)
             trace_command = match_trace.group(1)

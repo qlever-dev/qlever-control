@@ -227,7 +227,7 @@ class ServeEvaluationAppCommand(QleverCommand):
 
     def execute(self, args) -> bool:
         yaml_dir = Path(args.results_dir)
-        with as_file(files("qlever") / "evaluation") as eval_dir:
+        with as_file(files("qctl") / "evaluation") as eval_dir:
             handler = partial(
                 CustomHTTPRequestHandler,
                 directory=str(eval_dir),

@@ -9,6 +9,7 @@ import argcomplete
 from termcolor import colored
 
 from qctl.engines import ENGINES, add_engine_qleverfile_args
+from qctl.evaluation.serve_evaluation_app import ServeEvaluationAppCommand
 from qlever import load_commands
 from qlever.config import (
     add_qleverfile_option,
@@ -123,6 +124,14 @@ def parse_command_line() -> argparse.Namespace:
                     all_args,
                     qleverfile_config,
                 )
+
+    # This command compares the results of several engines, so it is called
+    # without an engine.
+    command_name = "serve-evaluation-app"
+    add_subparser_for_command(
+        engine_subparsers, command_name, ServeEvaluationAppCommand(), {}
+    )
+    engine_subparsers.choices[command_name].set_defaults(command=command_name)
 
     # Enable autocompletion for the commands and their options.
     #
