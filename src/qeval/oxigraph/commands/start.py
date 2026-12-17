@@ -40,6 +40,7 @@ def wrap_cmd_in_container(args, cmd: str) -> str:
         ports=[(args.port, args.port)],
         working_directory="/opt",
         use_bash=False,
+        disable_selinux=args.disable_selinux == "yes",
     )
 
 
@@ -74,7 +75,12 @@ class StartCommand(QleverCommand):
                 "timeout",
                 "extra_args",
             ],
-            "runtime": ["system", "image", "server_container"],
+            "runtime": [
+                "system",
+                "image",
+                "server_container",
+                "disable_selinux",
+            ],
         }
 
     def additional_arguments(self, subparser):
@@ -194,7 +200,10 @@ class StartCommand(QleverCommand):
             return False
         try:
             server_ready = wait_until_server_ready(
-                lambda: is_server_alive(url=endpoint_url),
+                lambda host: is_server_alive(
+                    url=f"http://{host}:{args.port}{args.endpoint_path}"
+                ),
+                args.host_name,
                 make_server_liveness_check(args, process, pid),
             )
         except KeyboardInterrupt:

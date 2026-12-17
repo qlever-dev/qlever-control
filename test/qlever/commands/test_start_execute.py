@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import MagicMock, call, patch
 
+import pytest
+
 import qlever.commands.start
 import qlever.util
 from qlever.commands.start import StartCommand
@@ -1104,3 +1106,31 @@ def test_rotate_server_log(tmp_path):
         expected = f"run {4 - i}"
         actual = (tmp_path / f"TestName.server-log.txt.{i}").read_text()
         assert actual == expected
+
+
+# The host name alone decides when the server is ready. The only warning is
+# for a server that answers locally, but not at the host name.
+@pytest.mark.parametrize(
+    "host_answers, local_answers, expected_warnings",
+    [
+        pytest.param([False, True], [False], 0, id="still-loading"),
+        pytest.param([False, False, False, True], [True], 1, id="bad-host"),
+        pytest.param([False, True, True], [True], 0, id="just-became-ready"),
+    ],
+)
+@patch("qlever.commands.start.log")
+def test_wait_until_server_ready_warns_about_host_name(
+    mock_log, host_answers, local_answers, expected_warnings
+):
+    answers = {
+        "test-host": iter(host_answers),
+        "127.0.0.1": iter(local_answers),
+    }
+
+    assert qlever.commands.start.wait_until_server_ready(
+        lambda host: next(answers[host]),
+        "test-host",
+        lambda: True,
+        poll_interval_s=0,
+    )
+    assert mock_log.warning.call_count == expected_warnings

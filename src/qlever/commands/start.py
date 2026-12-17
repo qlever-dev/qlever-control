@@ -348,18 +348,36 @@ def make_server_liveness_check(
 
 
 def wait_until_server_ready(
-    is_alive: Callable[[], bool],
+    is_alive_at: Callable[[str], bool],
+    host_name: str,
     is_still_running: Callable[[], bool],
     poll_interval_s: float = 1.0,
 ) -> bool:
     """
-    Poll until the server answers. Returns False if the server process
-    exited before it became ready (e.g. because of a corrupt index).
+    Poll until the server answers at `host_name`. Returns False if the server
+    process exited before it became ready (e.g. because of a corrupt index).
+
+    Warns once if the server only answers locally, because this otherwise
+    looks like a server that is still loading.
     """
-    while not is_alive():
+    local_host = "127.0.0.1"
+    warning_shown = False
+    while not is_alive_at(host_name):
         if not is_still_running():
             log.error("Server process exited before becoming ready")
             return False
+        # Ask the host name again, in case the server just became ready.
+        if (
+            not warning_shown
+            and is_alive_at(local_host)
+            and not is_alive_at(host_name)
+        ):
+            log.warning(
+                f"The server is running, but not reachable via HOST_NAME = "
+                f"`{host_name}`. Press Ctrl-C and set `HOST_NAME` in your "
+                f"Qleverfile to an address that works, for example `{local_host}`"
+            )
+            warning_shown = True
         time.sleep(poll_interval_s)
     return True
 
@@ -715,7 +733,10 @@ class StartCommand(QleverCommand):
                 return False
         try:
             server_ready = wait_until_server_ready(
-                lambda: is_qlever_server_alive(args.endpoint_url),
+                lambda host: is_qlever_server_alive(
+                    f"http://{host}:{args.port}"
+                ),
+                args.host_name,
                 make_server_liveness_check(args, process, pid, use_systemd),
             )
         except KeyboardInterrupt:

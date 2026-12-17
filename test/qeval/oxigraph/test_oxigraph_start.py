@@ -84,6 +84,16 @@ def test_oxigraph_start_starts_server(mocks, run_start):
     )
 
 
+# The server container needs the option to access the mounted index.
+@pytest.mark.parametrize("value", ["yes", "no"])
+def test_oxigraph_start_disables_selinux_if_requested(mocks, run_start, value):
+    assert run_start("--system", "docker", "--disable-selinux", value)
+
+    start_cmd = mocks.run_command.call_args.args[0]
+    disabled = "--security-opt label=disable" in start_cmd
+    assert disabled == (value == "yes")
+
+
 def test_oxigraph_start_needs_index(mocks, run_start, tmp_path):
     (tmp_path / "olympics_index" / "000001.sst").unlink()
 

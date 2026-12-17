@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
-import socket
 import sys
 import traceback
 from configparser import ConfigParser
@@ -199,40 +198,16 @@ def post_parse_warnings(
                 "but not recommended."
             )
 
-    # Warn if the host name resolves to IPv6 first and the system is
-    # a container runtime. Container port forwarding (podman/docker in
-    # rootless mode) typically only forwards on IPv4, so curl will
-    # connect via IPv6 and fail.
-    host_name = getattr(args, "host_name", None)
+    # Warn if SELinux is enforcing but not disabled for the container.
     system = getattr(args, "ui_system", None) or getattr(
         args, "system", "native"
     )
-    ipv6_warning = False
-    if host_name and system in Containerize.supported_systems():
-        try:
-            addrinfo = socket.getaddrinfo(host_name, None)
-            if addrinfo and addrinfo[0][0] == socket.AF_INET6:
-                log.warning(
-                    f"Your system resolves '{host_name}' to an "
-                    "IPv6 address first, which may cause connection "
-                    "failures with containerized servers. If you face "
-                    "connection issues, consider using an explicit "
-                    "IPv4 address like 127.0.0.1 (via HOST_NAME in "
-                    "your Qleverfile or --host-name on the command line)"
-                )
-                ipv6_warning = True
-        except Exception:
-            pass
-
-    # Warn if SELinux is enforcing but not disabled for the container.
     disable_selinux = getattr(args, "disable_selinux", None)
     if (
         system in Containerize.supported_systems()
         and disable_selinux == "no"
         and selinux_enforcing()
     ):
-        if ipv6_warning:
-            log.info("")
         log.warning(
             "SELinux is enforcing, which may cause permission "
             "errors with bind-mounted files. If you experience "
