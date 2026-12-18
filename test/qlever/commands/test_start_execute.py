@@ -1134,3 +1134,25 @@ def test_wait_until_server_ready_warns_about_host_name(
         poll_interval_s=0,
     )
     assert mock_log.warning.call_count == expected_warnings
+
+
+# If the host name is already the local address, asking it a second time per
+# poll is pointless.
+def test_wait_until_server_ready_asks_once_per_poll_if_host_is_local():
+    polls = 0
+    asked_hosts = []
+
+    def is_still_running():
+        nonlocal polls
+        polls += 1
+        return True
+
+    # The server becomes ready after two polls, however often it is asked.
+    def is_alive_at(host):
+        asked_hosts.append(host)
+        return polls == 2
+
+    assert qlever.commands.start.wait_until_server_ready(
+        is_alive_at, "127.0.0.1", is_still_running, poll_interval_s=0
+    )
+    assert asked_hosts == ["127.0.0.1"] * 3

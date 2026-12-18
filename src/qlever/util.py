@@ -573,7 +573,7 @@ def binary_help_command(binary: str, args) -> str:
             "qlever.check-binary",
             volumes=[("$(pwd)", "/index")],
             working_directory="/index",
-            disable_selinux=getattr(args, "disable_selinux", "no") == "yes",
+            disable_selinux=args.disable_selinux == "yes",
         )
     return cmd
 
@@ -640,11 +640,11 @@ def input_files_exist(input_files: str, main_command_name: str) -> bool:
 
 
 def selinux_enforcing() -> bool:
-    """Check if SELinux is in enforcing mode by reading the kernel interface."""
+    """Return True if SELinux is in enforcing mode."""
     try:
-        with open("/sys/fs/selinux/enforce") as f:
-            return f.read().strip() == "1"
-    except (FileNotFoundError, PermissionError):
+        with open("/sys/fs/selinux/enforce") as enforce_file:
+            return enforce_file.read().strip() == "1"
+    except OSError:
         return False
 
 

@@ -361,23 +361,25 @@ def wait_until_server_ready(
     looks like a server that is still loading.
     """
     local_host = "127.0.0.1"
-    warning_shown = False
+    # Asking `local_host` only helps if the host name is a different address.
+    check_local = host_name != local_host
     while not is_alive_at(host_name):
         if not is_still_running():
             log.error("Server process exited before becoming ready")
             return False
         # Ask the host name again, in case the server just became ready.
         if (
-            not warning_shown
+            check_local
             and is_alive_at(local_host)
             and not is_alive_at(host_name)
         ):
             log.warning(
-                f"The server is running, but not reachable via HOST_NAME = "
-                f"`{host_name}`. Press Ctrl-C and set `HOST_NAME` in your "
-                f"Qleverfile to an address that works, for example `{local_host}`"
+                "The server is running, but not reachable via "
+                f"HOST_NAME = `{host_name}`. Press Ctrl-C and "
+                "set `HOST_NAME` in your Qleverfile to an "
+                f"address that works, for example `{local_host}`"
             )
-            warning_shown = True
+            check_local = False
         time.sleep(poll_interval_s)
     return True
 

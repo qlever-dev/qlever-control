@@ -101,10 +101,15 @@ class UiCommand(QleverCommand):
             f"{args.ui_container}:/app/db/{ui_db_file_from_image} {ui_db_file} "
             f"&& {args.ui_system} rm -f {args.ui_container}"
         )
+        selinux_option = (
+            "--security-opt label=disable "
+            if args.disable_selinux == "yes"
+            else ""
+        )
         start_ui_cmd = (
             f"{args.ui_system} run -d "
             f"--volume $(pwd):/app/db "
-            f"{'--security-opt label=disable ' if args.disable_selinux == 'yes' else ''}"
+            f"{selinux_option}"
             f"--env QLEVERUI_DATABASE_URL=sqlite:////app/db/{ui_db_file} "
             f"--publish {args.ui_port}:7000 "
             f"--name {args.ui_container} "

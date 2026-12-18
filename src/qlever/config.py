@@ -199,20 +199,20 @@ def post_parse_warnings(
             )
 
     # Warn if SELinux is enforcing but not disabled for the container.
+    # Only `ui` has `ui_system`, all other commands use `system`.
     system = getattr(args, "ui_system", None) or getattr(
         args, "system", "native"
     )
-    disable_selinux = getattr(args, "disable_selinux", None)
     if (
         system in Containerize.supported_systems()
-        and disable_selinux == "no"
+        and getattr(args, "disable_selinux", None) == "no"
         and selinux_enforcing()
     ):
         log.warning(
             "SELinux is enforcing, which may cause permission "
             "errors with bind-mounted files. If you experience "
-            "issues, set DISABLE_SELINUX = yes in your "
-            "Qleverfile or use --disable-selinux yes"
+            "issues, set `DISABLE_SELINUX = yes` in your "
+            "Qleverfile or use `--disable-selinux yes`"
         )
 
     # Warn if the old binary names are still being used.

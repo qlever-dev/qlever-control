@@ -173,7 +173,6 @@ class Containerize:
         if args.system in Containerize.supported_systems():
             if not args.server_container:
                 args.server_container = get_random_string(20)
-            disable_selinux = getattr(args, "disable_selinux", "no") == "yes"
             run_cmd = Containerize().containerize_command(
                 cmd,
                 args.system,
@@ -182,6 +181,6 @@ class Containerize:
                 args.server_container,
                 volumes=[("$(pwd)", "/index")],
                 working_directory="/index",
-                disable_selinux=disable_selinux,
+                disable_selinux=args.disable_selinux == "yes",
             )
             return run_command(run_cmd, return_output=True)
