@@ -50,8 +50,8 @@ jobs:
           qlever-server --help | head -3; echo "..."
           qlever-index --help | head -3; echo "..."
           qlever --help
-          qeval --help
-          qeval qlever --help
+          qctl --help
+          qctl qlever --help
 
       - name: Test qlever script for olympics dataset, with docker
         timeout-minutes: 1
@@ -95,29 +95,29 @@ jobs:
           qlever stop
           ls -lh
 
-      - name: Test that qlever and qeval qlever are interchangeable
+      - name: Test that qlever and qctl qlever are interchangeable
         timeout-minutes: 1
         run: |
           export PATH="$PATH:$(pwd)/qlever-binaries"
-          export QEVAL_ARGCOMPLETE_ENABLED=1
+          export QCTL_ARGCOMPLETE_ENABLED=1
           mkdir -p ${{github.workspace}}/qlever-indices/olympics.4 && cd $_
-          qeval qlever setup-config olympics --system native
-          qeval qlever get-data
-          qeval qlever index
+          qctl qlever setup-config olympics --system native
+          qctl qlever get-data
+          qctl qlever index
 
-          # A server started via `qeval` must be visible to `qlever` ...
-          qeval qlever start
+          # A server started via `qctl` must be visible to `qlever` ...
+          qctl qlever start
           qlever status
           qlever stop
 
           # ... and the other way round, which is the direction that matters
           # for anyone with servers already started by `qlever`.
           qlever start
-          qeval qlever status
-          qeval qlever stop
+          qctl qlever status
+          qctl qlever stop
 
           # Container names are keyed on the engine, not on the script name,
           # so both must build the same command. `--show` only prints it.
           diff <(qlever start --show --system docker) \
-               <(qeval qlever start --show --system docker)
+               <(qctl qlever start --show --system docker)
           ls -lh

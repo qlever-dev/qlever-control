@@ -35,10 +35,10 @@ bugtracker = "https://github.com/ad-freiburg/qlever/issues"
 
 [project.scripts]
 "qlever" = "qlever.qlever_main:main"
-"qeval" = "qeval.qeval_main:main"
+"qctl" = "qctl.qctl_main:main"
 
 [tool.setuptools]
-package-data = { "qlever" = ["Qleverfiles/*", "evaluation/www/*", "monitor_queries/*.tcss"] }
+package-data = { "qlever" = ["Qleverfiles/*", "monitor_queries/*.tcss"], "qctl" = ["evaluation/www/*"] }
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
