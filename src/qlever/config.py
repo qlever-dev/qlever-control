@@ -14,8 +14,10 @@ from termcolor import colored
 
 from qlever import load_commands
 from qlever.command import QleverCommand
+from qlever.containerize import Containerize
 from qlever.log import log, log_levels
 from qlever.qleverfile import Qleverfile
+from qlever.util import selinux_enforcing
 
 
 # Simple exception class for configuration errors (the class need not do
@@ -195,6 +197,23 @@ def post_parse_warnings(
                 "arguments on the command line. This is possible, "
                 "but not recommended."
             )
+
+    # Warn if SELinux is enforcing but not disabled for the container.
+    # Only `ui` has `ui_system`, all other commands use `system`.
+    system = getattr(args, "ui_system", None) or getattr(
+        args, "system", "native"
+    )
+    if (
+        system in Containerize.supported_systems()
+        and getattr(args, "disable_selinux", None) == "no"
+        and selinux_enforcing()
+    ):
+        log.warning(
+            "SELinux is enforcing, which may cause permission "
+            "errors with bind-mounted files. If you experience "
+            "issues, set `DISABLE_SELINUX = yes` in your "
+            "Qleverfile or use `--disable-selinux yes`"
+        )
 
     # Warn if the old binary names are still being used.
     if "IndexBuilderMain" in getattr(args, "index_binary", ""):

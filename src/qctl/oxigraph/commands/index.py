@@ -36,6 +36,7 @@ def wrap_cmd_in_container(args, cmd: str, ulimit: int | None = None) -> str:
         volumes=[("$(pwd)", "/opt")],
         working_directory="/opt",
         use_bash=False,
+        disable_selinux=args.disable_selinux == "yes",
     )
 
 
@@ -71,7 +72,12 @@ class IndexCommand(QleverCommand):
                 "resource_usage_plot_max_points",
             ],
             "server": ["read_only"],
-            "runtime": ["system", "image", "index_container"],
+            "runtime": [
+                "system",
+                "image",
+                "index_container",
+                "disable_selinux",
+            ],
         }
 
     def additional_arguments(self, subparser) -> None:

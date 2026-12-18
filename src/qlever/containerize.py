@@ -42,6 +42,7 @@ class Containerize:
         working_directory: str | None = None,
         use_bash: bool = True,
         seccomp_profile: str | None = None,
+        disable_selinux: bool = False,
     ) -> str:
         """
         Get the command to run `cmd` with the given `container_system` and the
@@ -86,11 +87,18 @@ class Containerize:
             else ""
         )
 
+        # If SELinux is disabled for the container, add the security option
+        # so that the container can access bind-mounted host files.
+        selinux_option = (
+            " --security-opt label=disable" if disable_selinux else ""
+        )
+
         # Construct the command that runs `cmd` with the given container
         # system.
         containerized_cmd = (
             f"{container_system} {run_subcommand}"
             f"{user_option}"
+            f"{selinux_option}"
             f" -v /etc/localtime:/etc/localtime:ro"
             f"{volume_options}"
             f"{port_options}"
@@ -173,5 +181,6 @@ class Containerize:
                 args.server_container,
                 volumes=[("$(pwd)", "/index")],
                 working_directory="/index",
+                disable_selinux=args.disable_selinux == "yes",
             )
             return run_command(run_cmd, return_output=True)

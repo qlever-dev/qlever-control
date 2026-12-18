@@ -573,6 +573,7 @@ def binary_help_command(binary: str, args) -> str:
             "qlever.check-binary",
             volumes=[("$(pwd)", "/index")],
             working_directory="/index",
+            disable_selinux=args.disable_selinux == "yes",
         )
     return cmd
 
@@ -636,6 +637,15 @@ def input_files_exist(input_files: str, main_command_name: str) -> bool:
             )
             return False
     return True
+
+
+def selinux_enforcing() -> bool:
+    """Return True if SELinux is in enforcing mode."""
+    try:
+        with open("/sys/fs/selinux/enforce") as enforce_file:
+            return enforce_file.read().strip() == "1"
+    except OSError:
+        return False
 
 
 def build_image(build_cmd: str, system: str, image: str) -> bool:

@@ -104,3 +104,22 @@ def test_oxigraph_index_waits_for_running_index_container(
     assert not run_index("--system", "docker")
 
     run_command.assert_not_called()
+
+
+# Loading and optimizing run in separate containers, and both need the option
+# to access the mounted folder.
+@pytest.mark.parametrize("value", ["yes", "no"])
+def test_oxigraph_index_disables_selinux_for_both_containers(
+    run_command, run_index, mock_command, value
+):
+    mock_command(
+        "qlever.containerize.Containerize", "is_running"
+    ).return_value = False
+
+    assert run_index("--system", "docker", "--disable-selinux", value)
+
+    disabled = [
+        "--security-opt label=disable" in call.args[0]
+        for call in run_command.call_args_list
+    ]
+    assert disabled == [value == "yes"] * 2

@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import MagicMock, call, patch
 
+import pytest
+
 import qlever.commands.start
 import qlever.util
 from qlever.commands.start import StartCommand
@@ -157,6 +159,7 @@ def test_wrap_command_in_container(mock_containerize_command):
         ports=[(args.port, args.port)],
         working_directory="/index",
         seccomp_profile=args.seccomp_profile,
+        disable_selinux=args.disable_selinux == "yes",
     )
     # check start command was successfully returned
     start_command = "Test_Container_Command"
@@ -737,6 +740,7 @@ class TestStartCommand(unittest.TestCase):
         # Setup args
         args = MagicMock()
         args.kill_existing_with_same_port = True
+        args.host_name = "localhost"
         args.port = 1234
         args.server_binary = "/test/path/server_binary"
         args.name = "TestName"
@@ -1102,3 +1106,53 @@ def test_rotate_server_log(tmp_path):
         expected = f"run {4 - i}"
         actual = (tmp_path / f"TestName.server-log.txt.{i}").read_text()
         assert actual == expected
+
+
+# The host name alone decides when the server is ready. The only warning is
+# for a server that answers locally, but not at the host name.
+@pytest.mark.parametrize(
+    "host_answers, local_answers, expected_warnings",
+    [
+        pytest.param([False, True], [False], 0, id="still-loading"),
+        pytest.param([False, False, False, True], [True], 1, id="bad-host"),
+        pytest.param([False, True, True], [True], 0, id="just-became-ready"),
+    ],
+)
+@patch("qlever.commands.start.log")
+def test_wait_until_server_ready_warns_about_host_name(
+    mock_log, host_answers, local_answers, expected_warnings
+):
+    answers = {
+        "test-host": iter(host_answers),
+        "127.0.0.1": iter(local_answers),
+    }
+
+    assert qlever.commands.start.wait_until_server_ready(
+        lambda host: next(answers[host]),
+        "test-host",
+        lambda: True,
+        poll_interval_s=0,
+    )
+    assert mock_log.warning.call_count == expected_warnings
+
+
+# If the host name is already the local address, asking it a second time per
+# poll is pointless.
+def test_wait_until_server_ready_asks_once_per_poll_if_host_is_local():
+    polls = 0
+    asked_hosts = []
+
+    def is_still_running():
+        nonlocal polls
+        polls += 1
+        return True
+
+    # The server becomes ready after two polls, however often it is asked.
+    def is_alive_at(host):
+        asked_hosts.append(host)
+        return polls == 2
+
+    assert qlever.commands.start.wait_until_server_ready(
+        is_alive_at, "127.0.0.1", is_still_running, poll_interval_s=0
+    )
+    assert asked_hosts == ["127.0.0.1"] * 3

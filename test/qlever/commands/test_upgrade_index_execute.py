@@ -84,6 +84,7 @@ class TestUpgradeIndexCommand(unittest.TestCase):
     ):
         args = make_args()
         args.system = "docker"
+        args.disable_selinux = "yes"
         mock_containerize.supported_systems.return_value = ["docker"]
         mock_binary_exists.return_value = True
         containerized_cmd = "docker run --rm ..."
@@ -104,6 +105,7 @@ class TestUpgradeIndexCommand(unittest.TestCase):
             args.index_container,
             volumes=[("$(pwd)", "/index")],
             working_directory="/index",
+            disable_selinux=True,
         )
         mock_run_command.assert_called_once_with(
             containerized_cmd, show_output=True

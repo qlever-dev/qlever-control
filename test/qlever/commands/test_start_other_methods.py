@@ -63,6 +63,7 @@ class TestStartCommand(unittest.TestCase):
                     "restart_limit",
                     "restart_limit_interval",
                     "seccomp_profile",
+                    "disable_selinux",
                 ],
             },
         )

@@ -57,7 +57,12 @@ class TestIndexCommand(unittest.TestCase):
                     "resource_usage_interval",
                     "resource_usage_plot_max_points",
                 ],
-                "runtime": ["system", "image", "index_container"],
+                "runtime": [
+                    "system",
+                    "image",
+                    "index_container",
+                    "disable_selinux",
+                ],
             },
         )
 

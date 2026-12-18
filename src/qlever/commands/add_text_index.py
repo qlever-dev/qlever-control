@@ -33,7 +33,12 @@ class AddTextIndexCommand(QleverCommand):
                 "text_words_file",
                 "text_docs_file",
             ],
-            "runtime": ["system", "image", "index_container"],
+            "runtime": [
+                "system",
+                "image",
+                "index_container",
+                "disable_selinux",
+            ],
         }
 
     def additional_arguments(self, subparser) -> None:
@@ -75,6 +80,7 @@ class AddTextIndexCommand(QleverCommand):
                 args.index_container,
                 volumes=[("$(pwd)", "/index")],
                 working_directory="/index",
+                disable_selinux=args.disable_selinux == "yes",
             )
 
         # Show the command line.

@@ -639,6 +639,16 @@ class Qleverfile:
                 "profile is used)"
             ),
         )
+        runtime_args["disable_selinux"] = arg(
+            "--disable-selinux",
+            choices=["yes", "no"],
+            default="no",
+            help=(
+                "Disable SELinux confinement for the container, "
+                "use this if you get permission errors on "
+                "bind-mounted files (e.g. on Fedora or RHEL)"
+            ),
+        )
 
         ui_args["ui_port"] = arg(
             "--ui-port",
@@ -770,6 +780,7 @@ class Qleverfile:
             log.warning(
                 "Could not get the hostname, using `localhost` as default"
             )
+            config["server"]["host_name"] = "localhost"
 
         # Return the parsed Qleverfile with the added inherited values.
         return config
