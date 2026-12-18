@@ -43,6 +43,28 @@ class TestMaterializedViewCommand(unittest.TestCase):
         self.assertTrue(result)
         mock_is_file.assert_not_called()
 
+    def test_name_with_underscore_is_valid(self):
+        args = make_args(view_name="my_view-2", unload=True)
+        with patch(
+            "qlever.commands.materialized_view.run_command"
+        ) as mock_run_command:
+            mock_run_command.return_value = (
+                '{"materialized-view-unloaded": "my_view-2"}'
+            )
+            result = MaterializedViewCommand().execute(args)
+        self.assertTrue(result)
+        self.assertIn("view-name=my_view-2", mock_run_command.call_args[0][0])
+
+    def test_name_with_other_characters_is_an_error(self):
+        for view_name in ["my.view", "my view", "my/view", ""]:
+            args = make_args(view_name=view_name, unload=True)
+            with patch(
+                "qlever.commands.materialized_view.run_command"
+            ) as mock_run_command:
+                result = MaterializedViewCommand().execute(args)
+            self.assertFalse(result, view_name)
+            mock_run_command.assert_not_called()
+
     def test_unload_and_load_together_is_an_error(self):
         args = make_args(unload=True, load=True)
         result = MaterializedViewCommand().execute(args)

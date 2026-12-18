@@ -20,7 +20,7 @@ class MaterializedViewCommand(QleverCommand):
     """
 
     def __init__(self):
-        self.materialized_view_name_regex = r"^[A-Za-z0-9-]+$"
+        self.materialized_view_name_regex = r"^[A-Za-z0-9_-]+$"
 
     def description(self) -> str:
         return (
