@@ -429,9 +429,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
         showSpinner();
 
-        // Construct the API URL relative to current path
-        const yaml_path = window.location.origin + window.location.pathname.replace(/\/$/, "").replace(/\/[^/]*$/, "/");
-        const response = await fetch(`${yaml_path}yaml_data`);
+        const response = await fetch("yaml_data");
         if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
         const data = await response.json();
         performanceData = data.performance_data;

@@ -227,17 +227,17 @@ class ServeEvaluationAppCommand(QleverCommand):
 
     def execute(self, args) -> bool:
         yaml_dir = Path(args.results_dir)
-        with as_file(files("qlever") / "evaluation") as eval_dir:
+        with as_file(files("qctl") / "evaluation" / "www") as www_dir:
             handler = partial(
                 CustomHTTPRequestHandler,
-                directory=str(eval_dir),
+                directory=str(www_dir),
                 yaml_dir=yaml_dir,
                 title=args.title_overview_page,
             )
             httpd = HTTPServer((args.host, args.port), handler)
             log.info(
                 f"Performance Comparison Web App is available at "
-                f"http://{args.host}:{args.port}/www"
+                f"http://{args.host}:{args.port}"
             )
             httpd.serve_forever()
         return True
